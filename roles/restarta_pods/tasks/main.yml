@@ -1,0 +1,74 @@
+- name: Obter todos os Pods que começam com um certo nome
+  kubernetes.core.k8s_info:
+    kind: Pod
+    namespace: "{{ ns_name }}"
+    api_version: v1
+  register: all_pods
+
+- name: Filtrar Pods que começam com nome do NS
+  ansible.builtin.set_fact:
+    filtered_pods: "{{ all_pods.resources | selectattr('metadata.name', 'search', '^' + ns_name) | list }}"
+
+- name: Verificar contagem de reinícios e preparar lista para deletar
+  ansible.builtin.set_fact:
+    pods_to_delete: []
+  when: filtered_pods | length > 0
+
+- name: Obter data e hora atual
+  ansible.builtin.command: date -u "+%Y-%m-%dT%H:%M:%SZ"
+  register: data_atual
+
+- name: Setando condicao para restart
+  ansible.builtin.set_fact:
+    pods_to_delete: "{{ pods_to_delete + [item] }}"
+  when: item.status.containerStatuses[0].state is defined and 'running'
+  loop: "{{ filtered_pods }}"
+  
+- name: Deletar Pods um por um
+  when: pods_to_delete is defined and pods_to_delete | length > 0
+  block:
+    - name: Deletar o Pod
+      kubernetes.core.k8s:
+        state: absent
+        name: "{{ item.metadata.name }}"
+        namespace: "{{ item.metadata.namespace }}"
+        kind: Pod
+      register: pod_delete_result
+      loop: "{{ pods_to_delete }}"
+      ignore_errors: true
+
+    - name: Aguarda 10 segundos
+      ansible.builtin.wait_for:
+        timeout: 10
+      delegate_to: localhost
+      ignore_errors: true
+
+    - name: Aguardar a criação do novo Pod
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: "{{ ns_name }}"
+      register: new_pod_info
+      until: new_pod_info.resources | length > 0
+      retries: 30
+      delay: 5
+      ignore_errors: true
+
+    - name: Exibir informações do novo Pod
+      ansible.builtin.debug:
+        msg: "Novos Pods criados: {{ new_pod_info.resources | map(attribute='metadata.name') | join(', ') }}"
+      when: new_pod_info.resources | length > 0
+      ignore_errors: true
+      register: resultado_remediacao
+
+    - name: Definindo status_chamado como sucesso (Closed)
+      ansible.builtin.set_fact:
+        status_do_chamado: "3"
+
+  rescue:
+    - name: FALHOU - Exibindo informacoes do erro
+      ansible.builtin.debug:
+        msg: "{{ resultado_remediacao }}"
+
+    - name: Definindo status_chamado como Falha
+      ansible.builtin.set_fact:
+        status_do_chamado: "4"

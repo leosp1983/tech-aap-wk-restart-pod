@@ -1,0 +1,37 @@
+---
+- name: Restart dos Pods
+  hosts: localhost
+  gather_facts: yes
+  ignore_unreachable: true 
+ 
+  tasks:
+   - name: Invocando o role de Restart de Pod
+     ansible.builtin.import_role:
+       name: restarta_pods
+     when: cluster is defined
+      
+   - name: BLOCO - Sucesso
+     block:
+       - name: Fecha chamado com sucesso quando remediacao der sucesso
+         when: ( resultado_remediacao.failed is false)
+         ansible.builtin.set_fact:
+           close_notes: "{{ resultado_remediacao.msg }}"
+           work_notes: "{{ resultado_remediacao.msg }}"
+           status_do_chamado: "{{ status_do_chamado }}"   
+
+   - name: BLOCO - Falha
+     block:
+       - name: Registra falha quando remediacao falhar e aciona analista
+         when: ( resultado_remediacao.failed is true ) 
+         ansible.builtin.set_fact:
+           close_notes: "{{ resultado_remediacao }}"
+           work_notes: "{{ resultado_remediacao }}"
+           status_do_chamado: "{{ status_do_chamado }}"
+     
+   - name: Salvando variaveis para comentário no SN
+     ansible.builtin.set_stats:
+       data:
+         resultado: "{{ resultado_remediacao }}"
+         status_do_chamado: "{{ status_do_chamado }}"
+         close_notes: "{{ close_notes }}"
+         work_notes: "{{ work_notes }}"  
